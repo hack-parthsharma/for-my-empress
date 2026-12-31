@@ -102,13 +102,6 @@ button{font-family:inherit;cursor:pointer;border:0}
 #gateMsg{min-height:44px;margin-top:14px;font-size:14px;color:var(--rose2);font-weight:700}
 .hint{font-size:12.5px!important;opacity:.6!important;margin-top:6px}
 
-/* ---------- music button ---------- */
-#musicBtn{position:fixed;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:55;width:48px;height:48px;border-radius:50%;display:none;align-items:center;justify-content:center;font-size:21px;line-height:1;
-  color:#fff;background:rgba(20,26,74,.82);border:1.5px solid rgba(246,201,92,.7);box-shadow:0 8px 20px rgba(0,0,0,.45);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);touch-action:manipulation}
-#musicBtn.show{display:flex}
-#musicBtn.playing{animation:pulse 2.4s ease-in-out infinite}
-@keyframes pulse{0%,100%{box-shadow:0 8px 20px rgba(0,0,0,.45),0 0 0 0 rgba(255,111,156,.55)}50%{box-shadow:0 8px 20px rgba(0,0,0,.45),0 0 0 10px rgba(255,111,156,0)}}
-
 /* ---------- layout ---------- */
 main{display:none;position:relative;z-index:1}
 main.show{display:block}
@@ -549,8 +542,6 @@ footer{text-align:center;font-size:12px;letter-spacing:1.5px;opacity:.6;padding:
   <footer>made with ♥ and a little Haki · for your eyes only</footer>
 </main>
 
-<button id="musicBtn" aria-label="Turn music off" aria-pressed="true">🎵</button>
-
 <div id="lightbox" role="dialog" aria-modal="true" aria-label="Photo">
   <button class="x" id="lbClose" aria-label="Close">✕</button>
   <img id="lbImg" alt="">
@@ -661,129 +652,6 @@ function show(times, gap) {
   }
 })();
 
-/* ---------- music: an original lullaby, made in the browser (no audio file) ---------- */
-const music = (function () {
-  const BEAT = 0.37, STEPS = 6;           // a slow 6/8 lullaby: seconds per eighth note, eighths per bar
-  // each bar: [left-hand arpeggio, 6 notes], [melody as midi,eighths pairs; 0 = rest]
-  const G = [55, 62, 67, 71, 67, 62], Em = [52, 59, 64, 67, 64, 59], C = [55, 60, 64, 67, 64, 60],
-        D = [57, 62, 66, 69, 66, 62], Am = [57, 60, 64, 69, 64, 60];
-  const BARS = [
-    [G,  [74, 2, 79, 1, 83, 3]],
-    [Em, [81, 2, 79, 1, 76, 3]],
-    [C,  [76, 2, 79, 1, 84, 3]],
-    [D,  [83, 2, 81, 1, 81, 3]],
-    [G,  [74, 2, 79, 1, 83, 3]],
-    [Em, [86, 2, 83, 1, 79, 3]],
-    [C,  [76, 1, 79, 1, 84, 1, 83, 2, 79, 1]],
-    [D,  [81, 6]],
-    [Em, [79, 2, 83, 1, 88, 3]],
-    [C,  [86, 2, 84, 1, 79, 3]],
-    [Am, [84, 2, 83, 1, 81, 3]],
-    [D,  [78, 2, 81, 1, 86, 3]],
-    [G,  [83, 2, 81, 1, 79, 3]],
-    [Em, [76, 2, 79, 1, 83, 3]],
-    [D,  [81, 2, 78, 1, 81, 3]],
-    [G,  [79, 6]]
-  ];
-  const btn = $('#musicBtn');
-  let ac = null, master = null, bus = null, on = false, started = false, bar = 0, nextBar = 0, timer = null, silent = null;
-  const hz = m => 440 * Math.pow(2, (m - 69) / 12);
-
-  function note(m, t, vol, len) {
-    const f = hz(m), g = ac.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(vol, t + 0.012);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + len);
-    g.connect(bus);
-    [[1, 1, 'triangle'], [2, 0.12, 'sine'], [3, 0.03, 'sine']].forEach(([mult, lvl, type]) => {
-      const o = ac.createOscillator(), og = ac.createGain();
-      o.type = type; o.frequency.value = f * mult; og.gain.value = lvl;
-      o.connect(og); og.connect(g); o.start(t); o.stop(t + len + 0.05);
-    });
-  }
-  function scheduleBar(t) {
-    const [chord, mel] = BARS[bar % BARS.length];
-    for (let i = 0; i < STEPS; i++) note(chord[i], t + i * BEAT, i === 0 ? 0.07 : 0.042, 1.6);
-    let pos = 0;
-    for (let i = 0; i < mel.length; i += 2) {
-      if (mel[i]) note(mel[i], t + pos * BEAT, 0.15, Math.max(1.8, mel[i + 1] * BEAT + 1.2));
-      pos += mel[i + 1];
-    }
-    bar++;
-  }
-  function pump() {
-    if (!ac || !on) return;
-    if (nextBar < ac.currentTime + 0.05) nextBar = ac.currentTime + 0.12;   // we fell behind (tab was asleep)
-    while (nextBar < ac.currentTime + 4) { scheduleBar(nextBar); nextBar += STEPS * BEAT; }
-  }
-  function silentLoop() {
-    // a looping silent clip: on iPhones this lets the tune play even when the ring switch is on silent
-    try {
-      const sr = ac.sampleRate || 44100, n = Math.round(sr / 2) * 2, b = new Uint8Array(44 + n), v = new DataView(b.buffer);
-      const w = (o, str) => { for (let i = 0; i < str.length; i++) b[o + i] = str.charCodeAt(i); };
-      w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-      v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n, true);
-      silent = new Audio(URL.createObjectURL(new Blob([b], { type: 'audio/wav' })));
-      silent.loop = true; silent.setAttribute('playsinline', '');
-    } catch (e) { silent = null; }
-  }
-  function setOn(v) {
-    on = v;
-    btn.textContent = v ? '🎵' : '🔇';
-    btn.classList.toggle('playing', v);
-    btn.setAttribute('aria-pressed', String(v));
-    btn.setAttribute('aria-label', v ? 'Turn music off' : 'Turn music on');
-    if (!ac) return;
-    const t = ac.currentTime;
-    master.gain.cancelScheduledValues(t);
-    master.gain.setValueAtTime(master.gain.value, t);
-    if (v) {
-      if (silent) silent.play().catch(() => {});
-      ac.resume().then(() => { if (!on) return; master.gain.linearRampToValueAtTime(0.9, ac.currentTime + 0.6); pump(); }).catch(() => {});
-    } else {
-      master.gain.linearRampToValueAtTime(0.0001, t + 0.25);
-      if (silent) silent.pause();
-      setTimeout(() => { if (!on && ac) ac.suspend().catch(() => {}); }, 320);
-    }
-  }
-  function start() {            // must be called from a tap
-    btn.classList.add('show');
-    if (started) return; started = true;
-    try {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) { btn.classList.remove('show'); return; }
-      ac = new AC();
-      master = ac.createGain(); master.gain.value = 0.0001;
-      const comp = ac.createDynamicsCompressor();
-      bus = ac.createGain();
-      const warm = ac.createBiquadFilter(); warm.type = 'lowpass'; warm.frequency.value = 3200; warm.Q.value = 0.3;
-      const delay = ac.createDelay(1), fb = ac.createGain(), wet = ac.createGain();
-      delay.delayTime.value = BEAT * 1.5; fb.gain.value = 0.3; wet.gain.value = 0.22;
-      bus.connect(master); bus.connect(delay); delay.connect(fb); fb.connect(delay); delay.connect(wet); wet.connect(master);
-      master.connect(warm); warm.connect(comp); comp.connect(ac.destination);
-      silentLoop();
-      timer = setInterval(pump, 400);
-      setOn(true);
-    } catch (e) { ac = null; btn.classList.remove('show'); }
-  }
-  function sparkle() {          // little flourish for the big YES
-    if (!ac || !on) return;
-    const t = ac.currentTime + 0.05;
-    [84, 88, 91, 96, 100, 103].forEach((m, i) => note(m, t + i * 0.09, 0.14, 1.6));
-  }
-  const stalled = () => ac && on && ac.state !== 'running';
-  btn.addEventListener('click', () => { if (!started) start(); else if (stalled()) setOn(true); else setOn(!on); });
-  const wake = e => { if (e.target !== btn && stalled()) setOn(true); };   // a call or Siri paused us: any tap brings it back
-  document.addEventListener('touchend', wake, true);
-  document.addEventListener('click', wake, true);
-  document.addEventListener('visibilitychange', () => {
-    if (!ac || !on) return;
-    if (document.hidden) { if (silent) silent.pause(); ac.suspend().catch(() => {}); }
-    else { if (silent) silent.play().catch(() => {}); ac.resume().then(pump).catch(() => {}); }
-  });
-  return { start, sparkle };
-})();
-
 /* ---------- gate ---------- */
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const daySel = $('#day'), monSel = $('#month');
@@ -799,7 +667,6 @@ const WRONG = [
 let wrong = 0;
 function unlockSite() {
   const g = $('#gate'), c = $('#chest');
-  music.start();
   c.textContent = '🔓';
   $('#gateMsg').textContent = "It's really you. Welcome aboard, my Empress 👑";
   const r = c.getBoundingClientRect();
@@ -1023,7 +890,6 @@ $$('.card').forEach(c => c.addEventListener('click', () => {
     $('#askBox').style.display = 'none';
     $('#treasure').classList.add('on');
     hearts(W / 2, H / 2, 46, 10);
-    music.sparkle();
     party();
     setTimeout(() => $('#treasure').scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' }), 150);
   }
